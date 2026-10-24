@@ -595,7 +595,7 @@ blank board as well as an existing one.
 This repository is indexed by **CodeGraph** (`.codegraph/`). To explore symbols, trace call graphs, or analyze blast radius with minimal token usage:
 
 * **CLI**: Run `codegraph explore "<symbol or question>"` in the terminal.
-* **MCP Tool**: Call `codegraph_explore` with `projectPath: "C:/Users/jptra/Projects/ChromaWOTD"`.
+* **MCP Tool**: Call `codegraph_explore` with `projectPath: "<path to your ChromaWOTD clone>"`.
 
 ---
 

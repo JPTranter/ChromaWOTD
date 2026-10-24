@@ -18,24 +18,24 @@ However, our in-depth review identified **6 functional and UX bugs**, several **
 
 | ID | Category | Severity | Summary | Location |
 |---|---|:---:|---|---|
-| **BUG-01** | Bug | **P0** | Portal window timeout does not sleep; falls through and overwrites setup screen with OFFLINE error | [`firmware/src/main.cpp:376-384`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L376-L384) |
-| **BUG-02** | Bug | **P1** | `contentMode` configuration saved to NVS but completely ignored by `main.cpp` | [`firmware/src/main.cpp:184`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L184) |
-| **BUG-03** | Bug / UX | **P1** | Setup portal initial candidate coordinates are `(0, 0)`, failing validation on submit | [`firmware/src/net/portal.cpp:63, 254`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/portal.cpp#L63-L254) |
-| **BUG-04** | Bug / Tool | **P2** | `test_portal_e2e.py` default timezone is POSIX string, immediately rejected by validation | [`tools/test_portal_e2e.py:91`](file:///C:/Users/jptra/Projects/ChromaWOTD/tools/test_portal_e2e.py#L91) |
-| **BUG-05** | Bug / Logic | **P2** | Unsigned `putBytes(...) >= 0` check masks NVS write failures | [`firmware/src/config/config_nvs.cpp:93, 95, 96`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/config/config_nvs.cpp#L93-L96) |
-| **BUG-06** | Architecture | **P1** | Silent wipe of stored config when shared 20 KB NVS partition fills | [`firmware/platformio.ini`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/platformio.ini), [`docs/lessons/LESSONS_LEARNT.md:1027`](file:///C:/Users/jptra/Projects/ChromaWOTD/docs/lessons/LESSONS_LEARNT.md#L1027) |
-| **DES-01** | Design / TLS | **P1** | Pinned Let's Encrypt intermediate certificates (`YR2`, `YE1`) will break on renewal/rotation | [`firmware/src/net/net_impl_esp32.cpp:67-116`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/net_impl_esp32.cpp#L67-L116) |
-| **DES-02** | Design / TLS | **P2** | Failed NTP time sync causes silent TLS verification failure on all HTTPS fetches | [`firmware/src/main.cpp:170-220`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L170-L220) |
-| **DES-03** | Design / NVS | **P3** | Setting empty string in portal doesn't remove obsolete keys from NVS | [`firmware/src/config/config_nvs.cpp:84-104`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/config/config_nvs.cpp#L84-L104) |
-| **INC-01** | Inconsistency | **P3** | Stale button wake comment references non-existent GPIO 5 | [`firmware/src/main.cpp:496`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L496) |
-| **INC-02** | Inconsistency | **P3** | Duplicate `#ifndef CHROMAWOTD_HOSTNAME` macro definition | [`firmware/src/net/net_impl_esp32.cpp:289`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/net_impl_esp32.cpp#L289) |
-| **INC-03** | Inconsistency | **P3** | Host `net.cpp` hardcodes coordinates instead of using `cc_configActive()` | [`firmware/src/net/net.cpp:549`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/net.cpp#L549) |
-| **INC-04** | UX / Consistency | **P3** | Portal form wipes typed SSID if other fields fail validation | [`firmware/src/net/portal.cpp:121`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/portal.cpp#L121) |
-| **INC-05** | Hygiene | **P3** | SoftAP radio not disconnected when portal closes | [`firmware/src/net/portal.cpp:312-315`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/portal.cpp#L312-L315) |
-| **INC-06** | Tooling | **P3** | `bench_watch.py` hardcodes `DEFAULT_PORT = "COM13"` | [`tools/bench_watch.py:37`](file:///C:/Users/jptra/Projects/ChromaWOTD/tools/bench_watch.py#L37) |
-| **DOC-01** | Documentation | **P2** | `docs/STATUS.md` header, next steps, and `main.cpp` claims are completely outdated | [`docs/STATUS.md:4, 44-67`](file:///C:/Users/jptra/Projects/ChromaWOTD/docs/STATUS.md#L4-L67) |
-| **DOC-02** | Documentation | **P2** | `docs/ARCHITECTURE.md` asserts outdated button toggle mode and `secrets.h` | [`docs/ARCHITECTURE.md:3, 12, 78`](file:///C:/Users/jptra/Projects/ChromaWOTD/docs/ARCHITECTURE.md#L3-L78) |
-| **DOC-03** | Documentation | **P3** | Broken relative link `[eClock](../eClock)` in README | [`README.md:7`](file:///C:/Users/jptra/Projects/ChromaWOTD/README.md#L7) |
+| **BUG-01** | Bug | **P0** | Portal window timeout does not sleep; falls through and overwrites setup screen with OFFLINE error | [`firmware/src/main.cpp:376-384`](../firmware/src/main.cpp#L376-L384) |
+| **BUG-02** | Bug | **P1** | `contentMode` configuration saved to NVS but completely ignored by `main.cpp` | [`firmware/src/main.cpp:184`](../firmware/src/main.cpp#L184) |
+| **BUG-03** | Bug / UX | **P1** | Setup portal initial candidate coordinates are `(0, 0)`, failing validation on submit | [`firmware/src/net/portal.cpp:63, 254`](../firmware/src/net/portal.cpp#L63-L254) |
+| **BUG-04** | Bug / Tool | **P2** | `test_portal_e2e.py` default timezone is POSIX string, immediately rejected by validation | [`tools/test_portal_e2e.py:91`](../tools/test_portal_e2e.py#L91) |
+| **BUG-05** | Bug / Logic | **P2** | Unsigned `putBytes(...) >= 0` check masks NVS write failures | [`firmware/src/config/config_nvs.cpp:93, 95, 96`](../firmware/src/config/config_nvs.cpp#L93-L96) |
+| **BUG-06** | Architecture | **P1** | Silent wipe of stored config when shared 20 KB NVS partition fills | [`firmware/platformio.ini`](../firmware/platformio.ini), [`docs/lessons/LESSONS_LEARNT.md:1027`](../docs/lessons/LESSONS_LEARNT.md#L1027) |
+| **DES-01** | Design / TLS | **P1** | Pinned Let's Encrypt intermediate certificates (`YR2`, `YE1`) will break on renewal/rotation | [`firmware/src/net/net_impl_esp32.cpp:67-116`](../firmware/src/net/net_impl_esp32.cpp#L67-L116) |
+| **DES-02** | Design / TLS | **P2** | Failed NTP time sync causes silent TLS verification failure on all HTTPS fetches | [`firmware/src/main.cpp:170-220`](../firmware/src/main.cpp#L170-L220) |
+| **DES-03** | Design / NVS | **P3** | Setting empty string in portal doesn't remove obsolete keys from NVS | [`firmware/src/config/config_nvs.cpp:84-104`](../firmware/src/config/config_nvs.cpp#L84-L104) |
+| **INC-01** | Inconsistency | **P3** | Stale button wake comment references non-existent GPIO 5 | [`firmware/src/main.cpp:496`](../firmware/src/main.cpp#L496) |
+| **INC-02** | Inconsistency | **P3** | Duplicate `#ifndef CHROMAWOTD_HOSTNAME` macro definition | [`firmware/src/net/net_impl_esp32.cpp:289`](../firmware/src/net/net_impl_esp32.cpp#L289) |
+| **INC-03** | Inconsistency | **P3** | Host `net.cpp` hardcodes coordinates instead of using `cc_configActive()` | [`firmware/src/net/net.cpp:549`](../firmware/src/net/net.cpp#L549) |
+| **INC-04** | UX / Consistency | **P3** | Portal form wipes typed SSID if other fields fail validation | [`firmware/src/net/portal.cpp:121`](../firmware/src/net/portal.cpp#L121) |
+| **INC-05** | Hygiene | **P3** | SoftAP radio not disconnected when portal closes | [`firmware/src/net/portal.cpp:312-315`](../firmware/src/net/portal.cpp#L312-L315) |
+| **INC-06** | Tooling | **P3** | `bench_watch.py` hardcodes `DEFAULT_PORT = "COM13"` | [`tools/bench_watch.py:37`](../tools/bench_watch.py#L37) |
+| **DOC-01** | Documentation | **P2** | `docs/STATUS.md` header, next steps, and `main.cpp` claims are completely outdated | [`docs/STATUS.md:4, 44-67`](../docs/STATUS.md#L4-L67) |
+| **DOC-02** | Documentation | **P2** | `docs/ARCHITECTURE.md` asserts outdated button toggle mode and `secrets.h` | [`docs/ARCHITECTURE.md:3, 12, 78`](../docs/ARCHITECTURE.md#L3-L78) |
+| **DOC-03** | Documentation | **P3** | Broken relative link `[eClock](../eClock)` in README | [`README.md:7`](../README.md#L7) |
 
 ---
 
@@ -98,7 +98,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ### 1. Software Bugs & Functional Defects
 
 #### BUG-01 (P0): Setup Portal Window Expiry Fall-Through
-- **File:** [`firmware/src/main.cpp:376-384`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L376-L384)
+- **File:** [`firmware/src/main.cpp:376-384`](../firmware/src/main.cpp#L376-L384)
 - **Problem:**
   When `cc_portalRun()` returns `false` (the 10-minute setup window elapsed without configuration), the code logs:
   ```cpp
@@ -118,7 +118,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### BUG-02 (P1): `contentMode` Configuration Ignored
-- **File:** [`firmware/src/main.cpp:184`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L184)
+- **File:** [`firmware/src/main.cpp:184`](../firmware/src/main.cpp#L184)
 - **Problem:**
   `DeviceConfig::contentMode` supports three values: `0 = time-based (default)`, `1 = force verse`, `2 = force word`. The captive portal form presents this selection, `config.cpp` validates it, and `config_nvs.cpp` saves it to flash.
   Yet in `firmware/src/main.cpp:184`:
@@ -142,7 +142,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### BUG-03 (P1): Setup Portal Initial Candidate Coordinates Zeroed
-- **File:** [`firmware/src/net/portal.cpp:63, 254`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/portal.cpp#L63-L254)
+- **File:** [`firmware/src/net/portal.cpp:63, 254`](../firmware/src/net/portal.cpp#L63-L254)
 - **Problem:**
   `g_candidate` is a zero-initialized static global. When `cc_portalRun()` starts, `g_candidate` is not seeded with the defaults. On first load of `http://192.168.4.1/`, `page()` renders:
   ```html
@@ -162,7 +162,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### BUG-04 (P2): `test_portal_e2e.py` Rejection on Default Timezone
-- **File:** [`tools/test_portal_e2e.py:91`](file:///C:/Users/jptra/Projects/ChromaWOTD/tools/test_portal_e2e.py#L91)
+- **File:** [`tools/test_portal_e2e.py:91`](../tools/test_portal_e2e.py#L91)
 - **Problem:**
   `test_portal_e2e.py` still defines:
   ```python
@@ -176,7 +176,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### BUG-05 (P2): Unsigned Check Masks NVS Write Failures
-- **File:** [`firmware/src/config/config_nvs.cpp:93, 95, 96`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/config/config_nvs.cpp#L93-L96)
+- **File:** [`firmware/src/config/config_nvs.cpp:93, 95, 96`](../firmware/src/config/config_nvs.cpp#L93-L96)
 - **Problem:**
   Lines 93, 95, and 96 do:
   ```cpp
@@ -192,7 +192,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### BUG-06 (P1): Stored Config Loss via Shared 20 KB NVS Partition
-- **Reference:** [`docs/lessons/LESSONS_LEARNT.md:1027`](file:///C:/Users/jptra/Projects/ChromaWOTD/docs/lessons/LESSONS_LEARNT.md#L1027) (LESSONS §45)
+- **Reference:** [`docs/lessons/LESSONS_LEARNT.md:1027`](../docs/lessons/LESSONS_LEARNT.md#L1027) (LESSONS §45)
 - **Problem:**
   The project has no custom `partitions.csv`. PlatformIO uses the default ESP32-S3 partition table, which allocates a single 20 KB `nvs` partition shared between the Arduino Wi-Fi/BLE/DHCP stack and ChromaWOTD's `chromawotd` namespace.
   When the Wi-Fi stack fills the free pages of the 20 KB partition, Arduino's `initArduino()` calls `esp_partition_erase_range(...)` to reformat the entire NVS, wiping user credentials and forcing the device back into setup mode.
@@ -206,7 +206,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ### 2. Design & Architecture Issues
 
 #### DES-01 (P1): Pinned Let's Encrypt Intermediate Certificates
-- **File:** [`firmware/src/net/net_impl_esp32.cpp:67-116`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/net/net_impl_esp32.cpp#L67-L116)
+- **File:** [`firmware/src/net/net_impl_esp32.cpp:67-116`](../firmware/src/net/net_impl_esp32.cpp#L67-L116)
 - **Details:**
   `ROOT_CA_YR2` and `ROOT_CA_YE1` are Let's Encrypt *intermediate* certificates, valid only until September 2, 2028.
   Let's Encrypt rotates intermediate issuing certificates regularly. If Open-Meteo or Wordsmith renews with a leaf certificate signed by a different intermediate (e.g., `YR1` or an alternative ISRG intermediate), the device will fail TLS verification and permanently lose weather or word updates.
@@ -216,7 +216,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### DES-02 (P2): TLS Verification Depends on NTP Time Sync
-- **File:** [`firmware/src/main.cpp:170-220`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/main.cpp#L170-L220)
+- **File:** [`firmware/src/main.cpp:170-220`](../firmware/src/main.cpp#L170-L220)
 - **Details:**
   `WiFiClientSecure` validates certificate `notBefore` and `notAfter` against the system clock. If NTP times out (e.g., UDP port 123 blocked, slow DNS), the ESP32 clock stays at 1970-01-01.
   Every TLS handshake will fail verification (`MBEDTLS_ERR_X509_CERT_VERIFY_FAILED`) because 1970 is prior to certificate issuance dates (2025/2026).
@@ -226,7 +226,7 @@ after the fixes. Four items are re-graded or extended — see the Notes column.
 ---
 
 #### DES-03 (P3): NVS Empty String Clearing
-- **File:** [`firmware/src/config/config_nvs.cpp:84-104`](file:///C:/Users/jptra/Projects/ChromaWOTD/firmware/src/config/config_nvs.cpp#L84-L104)
+- **File:** [`firmware/src/config/config_nvs.cpp:84-104`](../firmware/src/config/config_nvs.cpp#L84-L104)
 - **Details:**
   When saving configuration, `p.putBytes()` is given `strnlen(str)`. If a user clears their Wi-Fi passphrase (for an open network) or clears their custom hostname, length is 0.
   Calling `putBytes(..., 0)` does not delete an existing key from NVS.
