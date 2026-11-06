@@ -2124,3 +2124,123 @@ Rules:
   was updated in the same session; a skill that contradicts the tool is worse than no note.
 
 (2026-09-22)
+
+## 72. A DHCP lease that duplicates the resolver's address fails exactly like a dead DNS (RESOLVED)
+
+The panel showed `PARTIAL: verse API failed (device clock not set)` and stayed unusable. The suffix
+is only appended when `g_haveTime == false`, i.e. `getLocalTime()` timed out — so the actual fault
+was NTP, and NTP cannot start without a **name**, so the real fault was DNS.
+
+New logging (see §73) produced, in one wake:
+
+```
+sync: wifi OK, host=ChromaWOTD ip=192.168.0.72
+sync: dns probe pool.ntp.org FAILED (-) 7007 ms
+sync: net ip=192.168.0.72 mask=255.255.252.0 gw=192.168.1.1 dns1=192.168.0.72 dns2=0.0.0.0
+```
+
+**The device's own address was the resolver's address.** DHCP had leased `192.168.0.72`, which is
+`adguard.local` (Ethernet MAC `bc-24-11-40-eb-a8`, answers this desktop's nslookup in 14 ms and
+serves HTTP 302 on :80). A query for `192.168.0.72` sent by the host that holds `192.168.0.72` can
+only come back to itself, and this firmware runs no resolver, so lwIP burned its full 7.0 s retry
+budget on every name. Three healthy APIs then looked broken, and the panel blamed the verse.
+
+What made this slow to see: `dns1` was logged only after the deployed image had been rebuilt twice.
+Every earlier reading looked like "the network is fine, the DNS server is dead", which pointed at
+AdGuard rather than at a duplicate address.
+
+Fixes:
+- Firmware: probe a name **before SNTP**, log elapsed ms, log `ip/mask/gw/dns1/dns2`, and
+  **warn when `dns1 == localIP`** — that one comparison names the fault in a single line.
+- Firmware: if the probe fails, switch the resolver with `dns_setserver()` to `1.1.1.1`/`8.8.8.8`,
+  re-probe, and continue. The device then syncs normally (measured 2026-11-07: `sync: dns fallback
+  1.1.1.1 OK (44.32.200.120) 177 ms`, `time OK`, `verse OK (Ephesians 1:9-10)`, `weather OK`).
+- Router (still the user's job): exclude the resolver's address from the DHCP pool, or reserve it
+  for AdGuard's MAC and give `ChromaWOTD` (`44:B1:76:B0:23:00`) its own reservation.
+
+Rules:
+- **A DNS failure and a dead API are the same panel message until you log DNS.** Time the lookup
+  and print the resolver IN USE, in the same wake, before the consequence is reported.
+- **Compare the leased address with the resolver's address on the device itself.** Duplicate-IP is
+  invisible in `nslookup` on a desktop (which ARPs the real host) and obvious in one `==`.
+- **A fallback resolver is a correct degradation, not a workaround to hide.** Log which resolver
+  answered, so a fixed LAN does not leave a silent permanent dependency on 1.1.1.1.
+- **`dns_setserver()` is the portable way to change the resolver on this core** — Arduino 2.x
+  (`espressif32@7.1.2`) has no `WiFiSTAClass::setDNS`; that exists only in the 3.x cores. Verified
+  in the installed headers, not assumed.
+
+(2026-11-07)
+
+## 73. Print diagnostics WHERE the bench can actually read them (RESOLVED)
+
+The first diagnostic build printed `sync: net …dns1=…` immediately after `sync: wifi OK`, and the
+capture lost it on every attempt: the ESP32-S3's native USB port only enumerates a couple of seconds
+into the wake, and the host can only attach from that instant, so output emitted before enumeration
+is gone. The probe line 2 s LATER arrived every time; the line before it never did.
+
+Fix: the resolver line is printed **after** the probe (which itself takes the 7 s DNS timeout when it
+fails). Nothing about the values changes; the visibility does. Two bench sessions were spent on a
+line that was being printed into a void.
+
+Rules:
+- **A log line that precedes USB enumeration is unreadable on this board** — order diagnostics so the
+  ones you need come after the first second, or add a deliberate post-boot delay
+  (`-DCHROMAWOTD_DEBUG_DELAY=1`) and accept the extra wake time.
+- Both readings in §72 came from a capture that attached at the port-appears instant; the earlier
+  `wifi OK, ip=…` line was recovered only after the port happened to enumerate before that print.
+
+(2026-11-07)
+
+## 74. An unpinned PlatformIO platform makes a green build depend on today's registry (RESOLVED)
+
+`platform = espressif32` (no version) had been building the firmware all along. On 2026-11-07 the
+same line failed twice in a row:
+
+```
+Obsolete PIO Core v6.1.19 is used (previous was 6.2.0)
+IncompatiblePlatform: Development platform 'espressif32' is not compatible with PlatformIO Core
+v6.1.19 and depends on PlatformIO Core >=6.2.0.
+```
+
+and, under Core 6.2.0, the link died with
+
+```
+multiple definition of `EPaper::EPaper()'; .pio/build/s3/lib445/Seeed_GFX/TFT_eSPI.cpp.o: … first defined here
+```
+
+The registry's `espressif32` latest is now the 55.x train (Arduino core 3.x / IDF 5.x). It needs
+Core ≥ 6.2, and it compiles library **subfolders**, which Seeed_GFX's flat layout cannot survive
+(`TFT_eSPI.cpp` already includes `Extensions/EPaper.cpp`, so both TUs define `EPaper`). Neither
+failure is in this project's code, and neither is fixable here.
+
+Fix: `platform = espressif32@7.1.2` — the classic train (Arduino 2.x / IDF 4.4) the firmware was
+developed and verified against. Rebuild afterwards: Flash 30.9% (1,033,213 B), RAM 24.6%.
+
+Rules:
+- **Pin the platform for anything you have to flash again later.** An unpinned platform is a build
+  that changes without a commit.
+- **A "toolchain" error that appears in a project nobody edited is an environment drift** — read the
+  incompatibility message and the duplicate-symbol message before touching your own sources.
+- The same session also produced the `time_t`/Arduino-2.x assumptions in §68's era: 7.1.2 keeps
+  `time_t` 32-bit, which is the behaviour the clock-plausibility code was written against.
+
+(2026-11-07)
+
+## 75. A bench tool that remembers a COM number watches a port that does not exist (RESOLVED)
+
+`tools/bench_watch.py` carried `FALLBACK_PORT = "COM13"`, the name the board had when it was last
+flashed from this desktop. After a re-plug it enumerated as **COM4**, so a 300 s `--capture` window
+expired with `COM13 never appeared within 300s` **while the board was awake on COM4 the whole time**
+— a tool reporting "device asleep" about a device it could not name.
+
+Fix: match the device by USB identity (`VID:PID=303A:1001`, the ESP32-S3 native USB Serial/JTAG) and
+attach to whatever `COMx` Windows assigns at that moment. Same for `--presence`.
+
+Rules:
+- **Identify a USB device by its VID/PID, not by its port name.** Port numbers change per machine,
+  per cable and per re-enumeration; the VID does not.
+- **When a watcher says "never appeared", check independently that the port is really absent**
+  (`pyserial` + the `SERIALCOMM` registry key). That check is what separated "asleep" from "watching
+  the wrong name" here.
+
+(2026-11-07)

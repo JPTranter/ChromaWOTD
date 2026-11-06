@@ -1,12 +1,16 @@
 # ChromaWOTD — Status
 
-**Updated:** 2026-09-22
+**Updated:** 2026-11-07
 **Phase:** 5 — Buttons, time-based content, device configuration (NVS) & setup portal (complete)
-**Firmware version:** 0.1.2 (tagged `v0.1.2`, 2026-09-22). The four WOTD/verse-box fixes and the
-16:30 content window are in this release; `v0.1.1` (2026-09-19) was the previous one
+**Firmware version:** 0.1.3 (unreleased, untagged). Carries the DNS/clock fix below.
+`v0.1.2` (2026-09-22) was the previous release — it was still the image the next two sessions of
+WOTD/verse-box fixes and the 16:30 content window shipped in; `v0.1.1` (2026-09-19) before that
 
 | Item | State |
 |---|---|
+| DNS / unset clock (2026-11-07) | ✅ **FIXED (LESSONS §72–§75).** Reported symptom: `PARTIAL: verse API failed (device clock not set)` on every refresh. The suffix only prints when `getLocalTime()` timed out, so the fault was NTP — and NTP needs a name, so the fault was DNS. New log showed `ip=192.168.0.72 … dns1=192.168.0.72`: **DHCP had leased the device the resolver's own address** (`adguard.local`, MAC `bc-24-11-40-eb-a8`), so every lookup was addressed to the querying host and lwIP burned its full **7008 ms** budget. The firmware now probes a name before SNTP, logs `ip/mask/gw/dns1/dns2` + elapsed ms, warns when `dns1 == localIP`, and on failure switches to `1.1.1.1`/`8.8.8.8` via `dns_setserver()` and re-probes. **Verified on hardware**: `dns fallback 1.1.1.1 OK (44.32.200.120) 177 ms` → `time OK Sat 07 Nov 09:17:55` → `verse OK (Ephesians 1:9-10)` → `weather OK (12.9 C, Thunderstorm)`, then slept to the 12:30 slot. **Still on the router:** exclude the resolver's address from the DHCP pool (or reserve it for AdGuard and give `ChromaWOTD`/`44:B1:76:B0:23:00` its own lease) — until then the fallback resolver carries every refresh |
+| Platform pin (2026-11-07) | ✅ **FIXED (LESSONS §74).** `platform = espressif32` was unpinned and the registry's latest is now the 55.x train (Arduino core 3.x), which requires PlatformIO Core ≥ 6.2 and compiles library subfolders — Seeed_GFX's flat layout then defines `EPaper` twice and the link fails. Pinned to `espressif32@7.1.2` (Arduino 2.x / IDF 4.4, the train this firmware was verified on). `verify_all.py` **ALL GREEN** after the change: Flash **30.9%** (1,033,393 B), RAM **24.6%** |
+| Bench tools (2026-11-07) | ✅ `bench_watch.py` matched a hardcoded `COM13` and reported "device asleep" while the board ran on COM4; it now identifies the board by USB VID (`303A:1001`) and attaches to whatever `COMx` appears (LESSONS §75) |
 | Repo scaffold | ✅ done |
 | Firmware builds | ✅ `verify_all.py` **ALL GREEN on a clean tree** (2026-09-22): `pio run -e s3` Flash **30.9%** (1,031,865 / 3,342,336 B), RAM **24.6%** (80,548 / 327,680 B); only library-side warnings. The 30.8% / 23.8% figures before this session predate the WOTD body buffers added below |
 | Host suite | ✅ **134 tests across 9 suites**, all passing, on BOTH font paths (5x7 fallback and `CHROMAWOTD_DEVICE_FONTS=ON`) |
