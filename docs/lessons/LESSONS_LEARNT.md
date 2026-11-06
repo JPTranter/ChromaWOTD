@@ -2155,14 +2155,25 @@ Fixes:
 - Firmware: if the probe fails, switch the resolver with `dns_setserver()` to `1.1.1.1`/`8.8.8.8`,
   re-probe, and continue. The device then syncs normally (measured 2026-11-07: `sync: dns fallback
   1.1.1.1 OK (44.32.200.120) 177 ms`, `time OK`, `verse OK (Ephesians 1:9-10)`, `weather OK`).
-- Router (still the user's job): exclude the resolver's address from the DHCP pool, or reserve it
-  for AdGuard's MAC and give `ChromaWOTD` (`44:B1:76:B0:23:00`) its own reservation.
+- Router: exclude the resolver's address from the DHCP pool, or reserve it for AdGuard's MAC and give
+  `ChromaWOTD` (`44:B1:76:B0:23:00`) its own reservation.
+- **Resolved the same day — and not by the pool range.** The pool already started above `.100` and
+  `.72` was already reserved for AdGuard. What was still issuing `.72` was a **stale address
+  reservation keyed to the board's own MAC**: a reservation is honoured even when it sits outside the
+  pool, so the range looked correct while one row quietly overrode it. Deleting that reservation gave
+  `ip=192.168.0.115`, `dns probe pool.ntp.org OK (44.32.200.123) 10 ms` and **no fallback line** —
+  AdGuard answering the board directly. On a Deco the row is visible under the client whose status
+  reads "offline client" (the board is asleep, so it is always offline between refreshes).
 
 Rules:
 - **A DNS failure and a dead API are the same panel message until you log DNS.** Time the lookup
   and print the resolver IN USE, in the same wake, before the consequence is reported.
 - **Compare the leased address with the resolver's address on the device itself.** Duplicate-IP is
   invisible in `nslookup` on a desktop (which ARPs the real host) and obvious in one `==`.
+- **A reservation is served even when it is OUTSIDE the pool, so "the pool is correct" does not
+  mean the lease is correct.** When a device holds an address nobody can explain, read the
+  reservation table for that device's MAC — a stale row silently overrides the range, and on
+  a mesh router it hides behind a client entry that merely says "offline".
 - **A fallback resolver is a correct degradation, not a workaround to hide.** Log which resolver
   answered, so a fixed LAN does not leave a silent permanent dependency on 1.1.1.1.
 - **`dns_setserver()` is the portable way to change the resolver on this core** — Arduino 2.x
