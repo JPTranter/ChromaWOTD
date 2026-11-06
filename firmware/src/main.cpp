@@ -28,6 +28,10 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+// dns_setserver(): replace a resolver at runtime. This core (Arduino 2.x behind
+// platform espressif32@7.1.2) has NO WiFiSTAClass::setDNS — that only exists in the
+// newer 3.x cores — so the lwIP call is the portable way to do it here.
+#include <lwip/dns.h>
 #include <time.h>
 // Seeed_GFX is a flat-layout Arduino library: its root TFT_eSPI.cpp includes
 // Processors + Extensions (EPaper etc.) itself. Include it wholesale so everything
@@ -266,6 +270,20 @@ static void runWifiDiag() {
 }
 #endif
 
+// Resolve one name and report how long it took. Returns the lookup's result, writes the
+// address (or "-") to `out`, and the elapsed milliseconds to *ms. Used to place a DNS
+// failure BEFORE SNTP, where its consequence (an unset clock) is otherwise blamed on the
+// content APIs.
+static bool dnsProbe(const char* name, char* out, size_t outsz, unsigned long* ms) {
+    IPAddress addr;
+    const unsigned long t0 = millis();
+    const bool ok = WiFi.hostByName(name, addr) == 1;
+    *ms = millis() - t0;
+    if (out && outsz)
+        snprintf(out, outsz, "%s", ok ? addr.toString().c_str() : "-");
+    return ok;
+}
+
 // Fetch the Verse of the Day into g_verse. Called both for a genuine verse refresh and for
 // a Word refresh whose edition is stale (see g_wordStaleEdition) — the panel then shows the
 // verse rather than repeating a word the reader has already seen.
@@ -298,6 +316,53 @@ static void syncTask(void* /*arg*/) {
         Serial.println("sync: wifi FAILED (check Wi-Fi details / signal)");
     } else {
         Serial.printf("sync: wifi OK, host=%s ip=%s\n", WiFi.getHostname(), WiFi.localIP().toString().c_str());
+        // Time a REAL lookup before SNTP issues one. A name that fails here fails for
+        // pool.ntp.org too, and an unset clock then reads on the panel as an API outage.
+        //
+        // Order matters for the BENCH, not for the logic: the device's USB port only
+        // enumerates a couple of seconds into the wake, so anything printed before that
+        // is lost to a capture that attaches as soon as the port appears. The resolver
+        // line therefore comes AFTER the probe (which itself takes the failing-DNS
+        // timeout), otherwise "which DNS did DHCP give me" is unreadable on the bench —
+        // measured 2026-11-07: the probe line arrived, the line printed 2 s earlier did not.
+        char probeIp[16] = "-";
+        unsigned long dnsMs = 0;
+        bool dnsOk = dnsProbe("pool.ntp.org", probeIp, sizeof(probeIp), &dnsMs);
+        Serial.printf("sync: dns probe pool.ntp.org %s (%s) %lu ms\n", dnsOk ? "OK" : "FAILED", probeIp, dnsMs);
+        // Network detail (never a credential). Everything below — SNTP resolution and
+        // every TLS fetch — depends on the DHCP-supplied resolver, and a failed DNS
+        // lookup is indistinguishable from a dead API in the log.
+        Serial.printf("sync: net ip=%s mask=%s gw=%s dns1=%s dns2=%s\n", WiFi.localIP().toString().c_str(),
+                      WiFi.subnetMask().toString().c_str(), WiFi.gatewayIP().toString().c_str(),
+                      WiFi.dnsIP(0).toString().c_str(), WiFi.dnsIP(1).toString().c_str());
+        // A DHCP lease that collides with the RESOLVER's own address fails exactly like a
+        // dead DNS server: the query for dns1 has nowhere to go but back to this device,
+        // which runs no resolver. Name the conflict, because the repair is on the router
+        // (exclude the resolver's address from the DHCP pool) and nothing in this firmware
+        // can make a self-addressed DNS query work.
+        if (WiFi.dnsIP(0) == WiFi.localIP())
+            Serial.println("sync: WARN dns1 is THIS device's own address - duplicate IP on the LAN: "
+                           "DHCP leased the address another host holds statically");
+
+        if (!dnsOk) {
+            // DHCP handed out a resolver that does not answer THIS client. Measured on
+            // 2026-11-07: dns1=192.168.0.72 fails after lwIP's full 7008 ms retry budget
+            // while the same address answers the desktop in 14 ms — so the network, the
+            // resolver and the device's own link are all up, and the DNS is simply not
+            // being answered for the device's address. Without a resolver SNTP can never
+            // set the clock, every TLS handshake fails against 1970, and the panel reports
+            // "PARTIAL: verse API failed (device clock not set)" — which blames three
+            // healthy APIs. Use public resolvers instead of degrading the refresh.
+            ip_addr_t pub1, pub2;
+            IP_ADDR4(&pub1, 1, 1, 1, 1);
+            IP_ADDR4(&pub2, 8, 8, 8, 8);
+            dns_setserver(0, &pub1);
+            dns_setserver(1, &pub2);
+            delay(200); // let lwIP publish the new server list to the DNS layer
+            dnsMs = 0;
+            dnsOk = dnsProbe("pool.ntp.org", probeIp, sizeof(probeIp), &dnsMs);
+            Serial.printf("sync: dns fallback 1.1.1.1 %s (%s) %lu ms\n", dnsOk ? "OK" : "FAILED", probeIp, dnsMs);
+        }
         configTzTime(activeTz(), "pool.ntp.org");
 
         // Bounded NTP wait: the content mode + weather window depend on it.
