@@ -34,32 +34,50 @@ import datetime
 import sys
 import time
 
-# Last-resort port name, used ONLY when auto-detection finds nothing. That is the
-# normal case here: the device deep-sleeps, so its USB port does not exist until it
-# wakes. Both modes are built to WAIT for the port (`--capture` waits for it to
-# appear, `--presence` treats its absence as the sleep signal), so resolution must
-# never fail just because nothing is present yet. Override with --port COMx.
-FALLBACK_PORT = "COM13"
+# The device's USB identity (ESP32-S3 native USB Serial/JTAG). Auto-detection matches
+# on this, NOT on a remembered COM number: Windows assigns a different port name on a
+# different machine or after a USB re-enumeration, and a stale hardcoded "COM13" makes
+# both modes wait forever while the board sits on COM4. That happened: a 300 s capture
+# window expired on "COM13 never appeared" while the board was up as COM4 the whole time.
+DEVICE_USB_ID = "303A:1001"
 
 
 def now():
     return datetime.datetime.now().strftime("%H:%M:%S")
 
 
-def list_serials():
+def serial_ports():
+    """[(device, hwid)] for ports that exist RIGHT NOW. Never opens one."""
     from serial.tools import list_ports
 
-    return [p.device for p in list_ports.comports()]
+    return [(p.device, p.hwid or "") for p in list_ports.comports()]
 
 
-def present(port):
-    """True when `port` exists. Never opens it, so the board is not reset."""
-    return any(port in (d or "") for d in list_serials())
+def present(port=None):
+    """True when the observed port exists. Never opens it, so the board is not reset.
+
+    `port=None` means "any ESP32-S3 native-USB port", which is the useful default: the
+    port name is not knowable while the device is asleep, and it can change between
+    sessions.
+    """
+    ports = serial_ports()
+    if port:
+        return any(device == port for device, _ in ports)
+    return any(DEVICE_USB_ID.lower() in hwid.lower() for _, hwid in ports)
+
+
+def device_port():
+    """The ESP32-S3 port name if one is present now, else None."""
+    for device, hwid in serial_ports():
+        if DEVICE_USB_ID.lower() in hwid.lower():
+            return device
+    return None
 
 
 def mode_presence(port, seconds):
+    label = port or f"any ESP32-S3 USB port (VID {DEVICE_USB_ID})"
     print(
-        f"watching {port} presence for {seconds:.0f}s "
+        f"watching {label} presence for {seconds:.0f}s "
         f"(never opening the port; no DTR/RTS, no reset)"
     )
     print("  the port is ABSENT while the device deep-sleeps and PRESENT while awake\n")
@@ -87,13 +105,20 @@ def mode_presence(port, seconds):
 def mode_capture(port, seconds):
     import serial
 
-    print(f"waiting for {port} to appear (device asleep)... {now()}")
+    label = port or f"an ESP32-S3 USB port (VID {DEVICE_USB_ID})"
+    print(f"waiting for {label} to appear (device asleep)... {now()}")
     start = time.time()
     while time.time() - start < seconds and not present(port):
         time.sleep(0.2)
     if not present(port):
-        print(f"  {port} never appeared within {seconds:.0f}s")
+        print(f"  {label} never appeared within {seconds:.0f}s")
         return 1
+    if not port:
+        # Attach to whatever name Windows actually gave it this time.
+        port = device_port()
+        if not port:
+            print("  a port appeared but it is not the ESP32-S3; pass --port COMx")
+            return 1
     print(f"  {now()}  {port} APPEARED - device woke; attaching (DTR/RTS deasserted)\n")
 
     ser = serial.Serial()
@@ -142,7 +167,7 @@ def main():
     parser.add_argument(
         "--port",
         default=None,
-        help="serial port (default: the first detected, e.g. COM13)",
+        help=f"serial port (default: auto-detect the ESP32-S3 USB port, VID {DEVICE_USB_ID})",
     )
     parser.add_argument(
         "--seconds", type=float, default=90.0, help="observation window (default 90)"
@@ -160,25 +185,19 @@ def main():
         print("ERROR: pyserial not installed (pip install pyserial)")
         return 2
 
-    # Resolve the port. Auto-detection is preferred but must NOT be required: while
-    # the device deep-sleeps its port does not exist, and this tool exists to observe
-    # precisely that state. Requiring a present port at startup makes both modes fail
-    # whenever the device is asleep — i.e. almost always, and always for `--capture`.
+    # Port resolution is deliberately NOT a startup requirement: while the device
+    # deep-sleeps its port does not exist, and this tool exists to observe precisely
+    # that state. With no --port the modes watch for ANY ESP32-S3 native-USB port
+    # (matched by VID, not by a remembered COM number) and attach to the name Windows
+    # gives it at that moment.
     if not args.port:
-        detected = list_serials()
-        if detected:
-            args.port = detected[0]
-            if len(detected) > 1:
-                print(
-                    f"note: {len(detected)} ports found ({', '.join(detected)}); using {args.port}"
-                )
-            else:
-                print(f"using detected port {args.port}")
+        found = device_port()
+        if found:
+            print(f"using detected ESP32-S3 port {found}")
         else:
-            args.port = FALLBACK_PORT
             print(
-                f"no port present yet (the device is asleep - that is expected); "
-                f"waiting for {args.port}. Pass --port COMx to name a different one."
+                "no ESP32-S3 port present yet (the device is asleep - that is expected); "
+                f"waiting for VID {DEVICE_USB_ID}. Pass --port COMx to name a different one."
             )
 
     if args.presence:
