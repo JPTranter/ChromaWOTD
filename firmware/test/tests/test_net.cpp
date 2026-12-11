@@ -282,6 +282,40 @@ TEST(AwadParse, RenderedFieldsArePrintableAscii) {
     }
 }
 
+TEST(AwadParse, HeadwordEntitiesAreDecoded) {
+    // The real page is HTML: a headword with an apostrophe arrives as &#8217;.
+    // The definition and example have always been decoded; the word and the
+    // pronunciation were not, so the panel printed the entity itself:
+    // "Peck&#8217;s bad boy" (seen on the device 2026-12-11).
+    static const char kPage[] = R"HTML(
+<h3>
+Peck&#8217;s bad boy
+</h3>
+<div>PRONUNCIATION:</div>
+<div style="margin-left: 20px;">
+(PECK&#8217;S bad boy) &amp; more
+</div><br>
+<div>MEANING:</div>
+<div style="margin-left: 20px;">
+<i>noun</i>: A person whose behavior embarrasses or annoys.
+</div><br>
+<div>USAGE:</div>
+<div style="margin-left: 20px;">
+&#8220;He was the Peck&#8217;s Bad Boy of the industry.&#8221;
+</div><br>
+)HTML";
+    WordData w{};
+    ASSERT_TRUE(cc_parseAwad(kPage, &w));
+    EXPECT_STREQ(w.word, "Peck's bad boy");
+    EXPECT_STREQ(w.pronunciation, "(PECK'S bad boy)");
+    // No field may reach the panel with an undecoded entity in it.
+    for (const char* f : {w.word, w.pronunciation, w.definition, w.example}) {
+        ASSERT_NE(f, nullptr);
+        EXPECT_EQ(strstr(f, "&#"), nullptr) << "undecoded numeric entity in '" << f << "'";
+        EXPECT_EQ(strstr(f, "&amp;"), nullptr) << "undecoded named entity in '" << f << "'";
+    }
+}
+
 TEST(AwadParse, NewlinesInSourceAreCollapsedToSpaces) {
     // The real page wraps long sections across lines; the value must come out as
     // one normalised line, not with embedded newlines.

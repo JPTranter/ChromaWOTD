@@ -362,6 +362,8 @@ bool cc_parseAwad(const char* html, WordData* out) {
         }
     }
 
+    cc_htmlDecode(wbuf);
+    cc_htmlDecode(pbuf);
     cc_htmlDecode(dbuf);
     cc_htmlDecode(ebuf);
 
