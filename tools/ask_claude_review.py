@@ -52,12 +52,12 @@ should be modified. Be concrete and adversarial, in this order:
    jumps, Wi-Fi reconnect, brown-out, NVS wear, wake-loop guards.
 4. **Design and structure** - anything that will cost the maintainer later; note if it is already
    documented as a known limitation and therefore not worth raising.
-5. **What you would change, in implementation order**, each item marked MUST / SHOULD / NICE, with the
-   function or file to touch. No code dumps: describe the change and the invariant it protects.
+5. **What you would change, in implementation order**, each item marked MUST / SHOULD / NICE,
+   with the function or file to touch. No code dumps: describe the change and its invariant.
 
 Rules: do not invent APIs, functions or files - if you did not see it in the packet, do not cite it.
-If you are unsure, say so. Do not restate the documents back. Skip anything already listed as a known
-limitation unless you think the limitation is the wrong call.
+If you are unsure, say so. Do not restate the documents back. Skip anything already listed as a
+known limitation unless you think the limitation is the wrong call.
 
 Already fixed and NOT to be re-reported: the A.Word.A.Day headword and pronunciation were rendered
 with raw HTML entities (cc_parseAwad decoded only the definition and example fields); both now call
@@ -101,7 +101,9 @@ def main():
     ap.add_argument("--out", default="docs/REVIEW_CLAUDE.md")
     ap.add_argument("--model", default=MODEL)
     ap.add_argument("--max-tokens", type=int, default=40000)
-    ap.add_argument("--effort", default="low", help="reasoning effort; low keeps budget for the review")
+    ap.add_argument(
+        "--effort", default="low", help="reasoning effort; low keeps budget for the review"
+    )
     a = ap.parse_args()
 
     prompt = PROMPT.format(docs=read_all(DOCS), code=read_all(CODE))
@@ -127,14 +129,20 @@ def main():
     choice = payload["choices"][0]
     text = (choice.get("message") or {}).get("content") or ""
     usage = payload.get("usage") or {}
-    print("finish: %s | prompt %s tok, completion %s tok" % (
-        choice.get("finish_reason"), usage.get("prompt_tokens"), usage.get("completion_tokens")))
+    print(
+        "finish: %s | prompt %s tok, completion %s tok"
+        % (choice.get("finish_reason"), usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    )
     if not text:
         sys.exit("empty review")
     out = os.path.join(ROOT, a.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     header = "# Claude review - ChromaWOTD\n\nModel: `%s`. Packet: %s, %s, and %s.\n\n" % (
-        a.model, ", ".join(DOCS), "the four source files", "status")
+        a.model,
+        ", ".join(DOCS),
+        "the four source files",
+        "status",
+    )
     open(out, "w", encoding="utf-8").write(header + text.rstrip() + "\n")
     print("wrote %s (%d chars)" % (out, len(text)))
 

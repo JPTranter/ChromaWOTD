@@ -2285,3 +2285,45 @@ arms the task watchdog around the sweep (60 s, panic) so a line that never relea
 flattening the pack — and says so in the log when Arduino already owns the watchdog and the bound is
 therefore absent. Bounding it properly means patching the library, which this project does not do. Do not
 report the sweep as "bounded"; report which of the two cases the boot log shows.
+
+## 79. NTP can fail while DNS and TLS succeed — so log the time SOURCE, not just "time OK" (OPEN)
+
+Measured on hardware 2026-12-11 across four consecutive button wakes: `dns probe pool.ntp.org OK
+(159.196.3.239) 15 ms`, Wi-Fi up, both HTTPS fetches fine — and **every** boot reported
+`source=rtc`:
+
+```
+sync: dns probe pool.ntp.org OK (139.99.135.247) 34 ms
+sync: WARN clock came from the RTC, not from NTP this boot
+sync: time OK Fri 11 Dec 17:36:36 (source=rtc)
+```
+
+SNTP never completes, so the device runs on RTC drift (~2 min behind the workstation in the same
+boot). Before this change the code called that "time OK" and the defect was invisible for months: a
+plausible RTC reading is indistinguishable from a synced clock **unless the source is printed**.
+Note what this does NOT prove: it is not known yet whether UDP 123 is blocked outbound or
+`configTzTime` failed to start the service — the next step is to test a raw SNTP query, not to guess.
+
+## 80. Prove a gesture on the FIRST attempt after a wake, not the second (RESOLVED)
+
+The old override was an RTC pair (`Valid`, `Invert`) and a timer wake cleared only `Valid`, so every
+second "first hold of the day" computed `1 ? 0 : 1` = 0 and did nothing. A test that presses twice
+would have called that intermittent hardware. Hardware log after the fix, first ever short hold on
+this build:
+
+```
+gesture: short hold -> showing the other content for this refresh
+sync: mode=verse weather=today
+sync: verse OK (Isaiah 7:14)
+```
+
+**Test the first occurrence.** For a flag that is meant to apply once, the second attempt can be
+right while the first is broken, and only the first is what the user meets.
+
+## 81. A five-occurrence guard is not proven by four occurrences (OPEN)
+
+Four consecutive button wakes appear in the log; the streak guard fires at **five**, so suppression
+is still unverified on hardware even though `cc_wakeArmDecision` is unit-tested. Say which findings
+are log-proven and which are test-proven — "the guard is fixed" and "the guard suppressed once on
+this device" are different claims. To close it: five presses in a row with no timer wake between
+them; the fifth must log `button wake suppressed for one cycle` and arm no pads.
