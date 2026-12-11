@@ -6,6 +6,7 @@
 #include "sched/wake_schedule.h"
 #include "sched/content_policy.h"
 #include "sched/hold_gesture.h"
+#include "sched/wake_guard.h"
 #include <gtest/gtest.h>
 
 static struct tm at(int h, int m, int s = 0) {
@@ -174,10 +175,13 @@ TEST(HoldGesture, TheReleaseAfterAShortHoldDoesNotAlsoReportATap) {
 }
 
 TEST(HoldGesture, AHoldThatKeepsGoingEscalatesToReset) {
+    // The wipe commits on RELEASE: a pad that is merely being leaned on (or shorted) must not
+    // erase the configuration while it is still down. 200 samples = 10 s.
     HoldState st;
     cc_holdBegin(&st);
     EXPECT_EQ(feed(st, true, 10), HoldGesture::ShortHold);
-    EXPECT_EQ(feed(st, true, 190), HoldGesture::Reset) << "10 s total";
+    EXPECT_EQ(feed(st, true, 190), HoldGesture::None) << "10 s held: armed, not fired";
+    EXPECT_EQ(feed(st, false, 1), HoldGesture::Reset) << "the release is what commits the wipe";
     EXPECT_TRUE(st.decided);
 }
 
@@ -227,7 +231,9 @@ TEST(HoldSession, AContinuingHoldEscalatesToResetRatherThanAShortHold) {
     HoldGesture got = HoldGesture::None;
     for (int i = 0; i < 220 && got == HoldGesture::None; i++)
         got = cc_holdSessionFeed(&s, true, CC_HOLD_SAMPLE_MS);
-    EXPECT_EQ(got, HoldGesture::Reset) << "a 10 s hold wipes the config; it is not a toggle";
+    EXPECT_EQ(got, HoldGesture::None) << "held past 10 s: armed, still nothing fired";
+    EXPECT_EQ(cc_holdSessionFeed(&s, false, CC_HOLD_SAMPLE_MS), HoldGesture::Reset)
+        << "a 10 s hold wipes the config on release; it is not a toggle";
 }
 
 TEST(HoldSession, PadAlreadyLowAtTheFirstSampleIsStillJustATap) {
@@ -246,4 +252,69 @@ TEST(HoldGesture, ProgressTracksTheResetThreshold) {
     feed(st, true, 10); // 500 ms of the 10 s reset hold
     EXPECT_GE(cc_holdProgress(st), 4);
     EXPECT_LE(cc_holdProgress(st), 6);
+}
+
+// ------------------------------------------------- tolerant slot, word policy, wake guard ------
+// Added with Claude's 2026-12-10 review: an early wake double-refreshed, a forced word mode
+// silently degraded to the verse before the US publish instant, and the ext1 streak guard
+// logged a suppression while arming anyway.
+
+TEST(WakeSchedule, EarlyWakeWithinToleranceCountsAsThatSlot) {
+    // 05:58:30 is 90 s before the 06:00 slot: this wake IS that slot, so the next one is 12:30.
+    EXPECT_EQ(cc_secondsUntilNextWakeTolerant(at(5, 58, 30), CC_WAKE_SLOT_TOLERANCE_SEC),
+              6 * 3600 + 31 * 60 + 30);
+}
+
+TEST(WakeSchedule, WakeOutsideToleranceTargetsTheComingSlot) {
+    // 05:57:00 is 180 s early - outside the window - so 06:00 is still ahead.
+    EXPECT_EQ(cc_secondsUntilNextWakeTolerant(at(5, 57, 0), 120), 3 * 60);
+}
+
+TEST(WakeSchedule, ToleranceChangesNothingAwayFromTheSlots) {
+    EXPECT_EQ(cc_secondsUntilNextWakeTolerant(at(9, 0), CC_WAKE_SLOT_TOLERANCE_SEC),
+              cc_secondsUntilNextWake(at(9, 0)));
+    EXPECT_EQ(cc_secondsUntilNextWakeTolerant(at(23, 59, 59), CC_WAKE_SLOT_TOLERANCE_SEC),
+              cc_secondsUntilNextWake(at(23, 59, 59)));
+}
+
+TEST(ContentPolicy, TimeBasedModeAcceptsTodaysEdition) {
+    EXPECT_TRUE(cc_acceptWordEdition(false, "2026-12-11", "2026-12-11"));
+}
+
+TEST(ContentPolicy, TimeBasedModeRejectsAnOlderEdition) {
+    EXPECT_FALSE(cc_acceptWordEdition(false, "2026-12-10", "2026-12-11"));
+}
+
+TEST(ContentPolicy, ForcedOrInvertedWordModeAcceptsTheLatestEdition) {
+    // 06:00 and 12:30 AEST are still the previous day in US Eastern, so the page carries
+    // yesterday's edition. A pinned or gesture-inverted word mode must still show a word.
+    EXPECT_TRUE(cc_acceptWordEdition(true, "2026-12-10", "2026-12-11"));
+}
+
+TEST(ContentPolicy, UnknownEditionIsOnlyAcceptableWithAnOverride) {
+    EXPECT_FALSE(cc_acceptWordEdition(false, nullptr, "2026-12-11"));
+    EXPECT_TRUE(cc_acceptWordEdition(true, nullptr, "2026-12-11"));
+}
+
+TEST(WakeGuard, BelowTheLimitArmsAndCounts) {
+    const WakeArmDecision d = cc_wakeArmDecision(0, true);
+    EXPECT_FALSE(d.suppressed);
+    EXPECT_TRUE(d.armButtons);
+    EXPECT_EQ(d.nextStreak, 1u);
+}
+
+TEST(WakeGuard, TheLimitSuppressesOneCycleAndClears) {
+    // The bug this locks: the old code logged "suppressed", set the streak to 0, and then
+    // armed the pads anyway because the arming guard re-read the cleared counter.
+    const WakeArmDecision d = cc_wakeArmDecision(CC_EXT1_STREAK_LIMIT - 1, true);
+    EXPECT_TRUE(d.suppressed);
+    EXPECT_FALSE(d.armButtons) << "a suppressed cycle must not arm ext1";
+    EXPECT_EQ(d.nextStreak, 0u) << "cleared, so the next button wake is normal again";
+}
+
+TEST(WakeGuard, ATimerWakeResetsTheStreak) {
+    const WakeArmDecision d = cc_wakeArmDecision(3, false);
+    EXPECT_FALSE(d.suppressed);
+    EXPECT_TRUE(d.armButtons);
+    EXPECT_EQ(d.nextStreak, 0u);
 }

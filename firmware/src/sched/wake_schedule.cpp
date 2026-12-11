@@ -20,3 +20,22 @@ int cc_secondsUntilNextWake(const struct tm& now) {
     const int firstSec = kCcWakeSlots[0].hour * 3600 + kCcWakeSlots[0].minute * 60;
     return (24 * 3600 - nowSec) + firstSec;
 }
+
+int cc_secondsUntilNextWakeTolerant(const struct tm& now, int toleranceSec) {
+    const int nowSec = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec;
+    if (toleranceSec < 0)
+        toleranceSec = 0;
+
+    for (int i = 0; i < kCcWakeSlotCount; i++) {
+        const int slotSec = kCcWakeSlots[i].hour * 3600 + kCcWakeSlots[i].minute * 60;
+        // A wake within the tolerance BEFORE this slot is that slot: skip it.
+        if (slotSec > nowSec && slotSec - nowSec > toleranceSec)
+            return slotSec - nowSec;
+        if (slotSec > nowSec)
+            continue; // this slot is being served by the current wake
+    }
+
+    // Past the last slot (or serving it) -> roll over to tomorrow's first slot.
+    const int firstSec = kCcWakeSlots[0].hour * 3600 + kCcWakeSlots[0].minute * 60;
+    return (24 * 3600 - nowSec) + firstSec;
+}

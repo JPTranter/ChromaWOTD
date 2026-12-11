@@ -7,6 +7,7 @@ void cc_holdBegin(HoldState* st) {
     st->lowMs = 0;
     st->decided = false;
     st->firedShort = false;
+    st->armedReset = false;
 }
 
 HoldGesture cc_holdFeed(HoldState* st, bool pressed, uint32_t dtMs) {
@@ -17,17 +18,21 @@ HoldGesture cc_holdFeed(HoldState* st, bool pressed, uint32_t dtMs) {
         st->lowMs += dtMs;
 
     if (!pressed) {
-        // Released: it is a Tap only if the hold never reached the ShortHold threshold.
-        // After a reported ShortHold the release simply ends the gesture.
         st->decided = true;
+        // A hold that reached the Reset threshold commits the wipe HERE, on release.
+        if (st->armedReset)
+            return HoldGesture::Reset;
+        // Otherwise it is a Tap only if the hold never reached the ShortHold threshold;
+        // after a reported ShortHold the release simply ends the gesture.
         if (st->firedShort || st->lowMs >= CC_HOLD_SHORT_MS)
             return HoldGesture::None;
         return HoldGesture::Tap;
     }
 
     if (st->lowMs >= CC_HOLD_RESET_MS) {
-        st->decided = true;
-        return HoldGesture::Reset;
+        // Armed, not fired: a stuck pad must not wipe the configuration while it is down.
+        st->armedReset = true;
+        return HoldGesture::None;
     }
 
     if (!st->firedShort && st->lowMs >= CC_HOLD_SHORT_MS) {

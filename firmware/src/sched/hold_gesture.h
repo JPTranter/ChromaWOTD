@@ -15,7 +15,11 @@
 //
 //   released before CC_HOLD_SHORT_MS -> Tap        (sync + refresh; unchanged behaviour)
 //   held to CC_HOLD_SHORT_MS        -> ShortHold  (toggle the content mode)
-//   held to CC_HOLD_RESET_MS        -> Reset      (wipe stored configuration)
+//   held to CC_HOLD_RESET_MS, THEN RELEASED -> Reset (wipe stored configuration)
+//
+// The Reset needs the RELEASE (Claude review 2.3): a pad that is simply being leaned on - a
+// device face-down on a table, a bag pressing it, a shorted switch - reads as a 10 s hold, and
+// the old classifier erased the stored configuration while the button was still down.
 //
 // Pure: a sample accumulator, unit-tested without hardware. The sampling loop lives in
 // main.cpp, which MUST run it before the serial delay — a tap is over in ~120 ms.
@@ -34,9 +38,10 @@ static constexpr uint32_t CC_HOLD_RESET_MS = 10000;
 static constexpr uint32_t CC_HOLD_SAMPLE_MS = 50;
 
 struct HoldState {
-    uint32_t lowMs;  // ms observed low since the FIRST SAMPLE (not since the physical press)
-    bool decided;    // the gesture is over; stop feeding
-    bool firedShort; // ShortHold already reported, so a later release is not a Tap
+    uint32_t lowMs;   // ms observed low since the FIRST SAMPLE (not since the physical press)
+    bool decided;     // the gesture is over; stop feeding
+    bool firedShort;  // ShortHold already reported, so a later release is not a Tap
+    bool armedReset;  // held past CC_HOLD_RESET_MS; the release commits the wipe
 };
 
 // Reset the tracker.

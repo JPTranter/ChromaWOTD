@@ -13,7 +13,8 @@ ChromaWOTD is a 2.9" quad-colour ePaper display (BWRY: black, white, red, yellow
   (00:00–16:29 verse, 16:30–23:59 word — see `kCcWordOfDayStartMinutes`), or pinned to one of the two
   from the setup portal.
   A tap runs a refresh; a **hold of ~0.5-10 s inverts the content mode for that refresh**
-  (and the next scheduled wake returns to time-based); a hold of 10 s+ is the factory reset.
+  (and the next scheduled wake returns to time-based); a hold of 10 s+ **then released** is the
+  factory reset — the release is what commits the wipe.
   The gesture is classified by HOLD LENGTH, because a double click turned out to be
   indistinguishable from a single tap at this boot latency — measured, see LESSONS §58.
 - **Local weather** (temperature + condition as TEXT, in the footer row; warnings in red)
@@ -142,7 +143,7 @@ Boot → FirstBoot/Setup → Sync → Render → Sleep → (wake on button) → 
   - **18:00** (Evening forecast — Word of the Day + tomorrow's outlook)
   The arithmetic (`cc_secondsUntilNextWake` in `sched/wake_schedule.cpp`) rolls over midnight and enforces a strict > 0 progression.
 - **On-Demand User Button Wake**: Any press of BUTTON1 (GPIO2), BUTTON2 (GPIO3), or BUTTON3 (GPIO8) immediately wakes the chip from deep sleep and runs a full sync cycle.
-- **Wake Storm Protection**: If 5 consecutive ext1 button wakes occur without an intervening timer wake or power cycle (`g_ext1Streak >= 5`), button wake is suppressed for one sleep interval to prevent battery exhaustion from stuck/noisy lines.
+- **Wake Storm Protection**: If 5 consecutive ext1 button wakes occur without an intervening timer wake or power cycle, button wake is suppressed for one sleep interval (`cc_wakeArmDecision` in `sched/wake_guard.h`, unit-tested). The decision returns both the arming verdict and the counter to store, because the earlier version cleared the counter before the arming loop re-read it and therefore armed the pads anyway.
 - **Clock Failure Retry**: If NTP fails to acquire local time, the device sleeps for a fallback interval of **1 hour** (`kFallbackSleepSec = 3600s`, clamped to a minimum guard of 60s) before retrying.
 
 ### 2. Weather Data Source & Transport (Where from)
@@ -261,7 +262,7 @@ The device prioritizes maintaining a coherent ePaper image with visible diagnost
   `ChromaWOTD-<MAC>` + DNS catch-all + a form on `192.168.4.1`. The AP password is
   regenerated per boot and shown on the ePaper; it is never persisted, so a
   captured password is useless once the device leaves setup mode.
-- **Factory reset:** hold any button ≥10 s through a button wake — the gesture is classified
+- **Factory reset:** hold any button ≥10 s through a button wake **and release it** — the gesture is classified
   by length in `sched/hold_gesture.{h,cpp}` and the sampling lives in `main.cpp` (it must use the
   RTC domain). It erases the namespace via `cc_configEraseNvs()` in `config/config_nvs.cpp` and
   returns to the portal.

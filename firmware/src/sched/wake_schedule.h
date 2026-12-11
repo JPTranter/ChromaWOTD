@@ -20,3 +20,15 @@ extern const int      kCcWakeSlotCount;
 // Seconds from `now` to the next scheduled slot. Always > 0: if `now` is at or
 // past the last slot of the day, it rolls over to tomorrow's first slot.
 int cc_secondsUntilNextWake(const struct tm& now);
+
+// A wake that lands shortly BEFORE a slot is that slot, not an extra refresh.
+//
+// RTC drift (and the 100 ms getLocalTime probe in armSleepAndSleep) can wake the device
+// a few seconds early; without tolerance the device renders, sees the coming slot as still
+// ahead, sleeps the minimum interval, and renders a second time ~60 s later for the same slot
+// (Claude review 1.2/2.2). 120 s is comfortably larger than the drift seen on hardware and far
+// smaller than the gap between slots.
+static constexpr int CC_WAKE_SLOT_TOLERANCE_SEC = 120;
+
+// cc_secondsUntilNextWake, but a `now` within `toleranceSec` before a slot counts as that slot.
+int cc_secondsUntilNextWakeTolerant(const struct tm& now, int toleranceSec);

@@ -1,6 +1,8 @@
 // content_policy.cpp — see content_policy.h.
 #include "sched/content_policy.h"
 
+#include <cstring>
+
 ContentMode cc_contentModeForMinutes(int minutesOfDay) {
     return (minutesOfDay < kCcWordOfDayStartMinutes) ? ContentMode::Verse : ContentMode::Word;
 }
@@ -20,4 +22,12 @@ ContentMode cc_invertContentMode(ContentMode m) {
 
 bool cc_useTomorrowForecast(int hour24) {
     return hour24 >= 18;
+}
+
+bool cc_acceptWordEdition(bool overrideActive, const char* editionIso, const char* localIso) {
+    if (overrideActive)
+        return true; // the user asked for a word; the latest edition is the best available
+    if (!editionIso || !editionIso[0] || !localIso || !localIso[0])
+        return false; // unknown edition, no override: do not present it as today's
+    return strcmp(editionIso, localIso) == 0;
 }

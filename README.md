@@ -525,7 +525,9 @@ fallback content:
    operation.
 
 **Factory reset:** hold any of the three buttons for **10 seconds** while the device
-wakes; it erases the stored configuration and returns to the portal. Re-flashing the
+wakes, **then release** — the wipe commits on the release, so a device lying on a button
+cannot erase its configuration by itself. It erases the stored configuration and returns
+to the portal. Re-flashing the
 merged image (`write_flash 0x0`) has the same effect, since that image includes the
 NVS region.
 

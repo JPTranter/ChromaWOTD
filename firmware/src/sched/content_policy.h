@@ -41,6 +41,20 @@ ContentMode cc_resolveContentMode(uint8_t configuredMode, bool haveTime, int min
 // stuck showing the wrong half of the day.
 ContentMode cc_invertContentMode(ContentMode m);
 
+// May the fetched word be shown?
+//
+// A.Word.A.Day publishes at 00:01 US Eastern, so at the 06:00 and 12:30 Melbourne slots the page
+// still carries the PREVIOUS day's edition. Two different questions hide in that:
+//   * time-based mode: showing yesterday's word again would look like a broken device (the
+//     reader saw it at the previous evening's refresh), so an older edition is rejected and the
+//     verse is shown instead;
+//   * a portal-pinned ("word only") or gesture-inverted word mode: the user explicitly asked for
+//     a word, so the LATEST edition is accepted - rejecting it silently was Claude review 1.2,
+//     where a pinned user saw no word at two of the three slots.
+// `overrideActive` is true for either of the two forced cases. A null edition is unknown: it is
+// rejected without an override (fail safe) and accepted with one.
+bool cc_acceptWordEdition(bool overrideActive, const char* editionIso, const char* localIso);
+
 // Evening (18:00–23:59) shows TOMORROW's outlook; earlier hours show today's.
 // This applies to button-triggered syncs too, not just the 18:00 slot.
 bool cc_useTomorrowForecast(int hour24);

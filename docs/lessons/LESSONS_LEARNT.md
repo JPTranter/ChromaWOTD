@@ -2255,3 +2255,33 @@ Rules:
   the wrong name" here.
 
 (2026-11-07)
+
+## 76. A guard that clears its own counter before the code reads it guards nothing (RESOLVED)
+
+The wake-storm guard incremented a consecutive-button-wake counter, compared it with the limit, logged
+"suppressed ... timer only", set the counter to **0**, and then ran the arming loop — whose guard re-read
+that same counter, now 0, and armed all three pads. The log and the hardware disagreed, and only the log was
+ever read.
+
+Same shape as the HTML-entity bug fixed the day before (a decode that existed but was not called): the
+protection was present, plausible, and inactive. **Make the decision a pure function that returns the new
+state as well as the verdict** (`cc_wakeArmDecision`), so the caller cannot act on a value it has just
+overwritten, and assert the suppressed case in a unit test.
+
+## 77. A "transient" flag that survives the wake it was cleared for is a permanent flag (RESOLVED)
+
+The gesture override was stored in RTC memory as a pair (`Valid`, `Invert`). A timer wake cleared only
+`Valid`, leaving `Invert` at 1; the next short hold computed `1 ? 0 : 1` = 0 and visibly did nothing. Every
+second "first hold of the day" was a no-op, and the docs promised an inversion.
+
+If a value is meant to apply to ONE refresh, **consume it at that refresh** (a boot-local flag set where the
+gesture is classified) rather than keeping it in memory that outlives the refresh. Clearing half a pair is
+worse than not clearing it: the stale half then inverts the next decision silently.
+
+## 78. The panel driver's BUSY wait cannot be bounded from application code (OPEN)
+
+`EPD_UPDATE()` in the vendor library busy-waits on the panel's BUSY line with no timeout. The firmware now
+arms the task watchdog around the sweep (60 s, panic) so a line that never releases reboots instead of
+flattening the pack — and says so in the log when Arduino already owns the watchdog and the bound is
+therefore absent. Bounding it properly means patching the library, which this project does not do. Do not
+report the sweep as "bounded"; report which of the two cases the boot log shows.
