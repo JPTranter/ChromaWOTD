@@ -2337,7 +2337,9 @@ clock that had not been corrected in months. The give-away is in the timestamps:
 
 **Wait on the completion event, not on the value.** `sntp_set_time_sync_notification_cb` sets a flag;
 poll it for a bounded 8 s; then read the clock. The log now prints `source=ntp|rtc, waited N ms`, so the
-next failure is visible instead of disguised.
+next failure is visible instead of disguised. **Verified on hardware 2026-12-11 18:33**
+(`sync: time OK Fri 11 Dec 18:33:02 (source=ntp, waited 3800 ms)`) - the wait took 3.8 s of the 8 s
+budget, which is the round trip the old code never allowed for. The port was never blocked.
 
 ## 83. Never free a synchronisation object a live task can still signal (RESOLVED)
 
