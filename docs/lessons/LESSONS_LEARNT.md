@@ -2327,3 +2327,50 @@ is still unverified on hardware even though `cc_wakeArmDecision` is unit-tested.
 are log-proven and which are test-proven — "the guard is fixed" and "the guard suppressed once on
 this device" are different claims. To close it: five presses in a row with no timer wake between
 them; the fifth must log `button wake suppressed for one cycle` and arm no pads.
+
+## 82. Starting an async service is not waiting for it (RESOLVED)
+
+`configTzTime()` only kicks off SNTP. The next call, `getLocalTime(&tmv, 6000)`, returns **immediately**
+once the RTC already holds a plausible year - so it never waited, and the device reported `time OK` on a
+clock that had not been corrected in months. The give-away is in the timestamps: boot logged at
+`17:36:32`, `time OK ... 17:36:36` - four seconds for a Wi-Fi join, a DNS probe and a six-second "wait".
+
+**Wait on the completion event, not on the value.** `sntp_set_time_sync_notification_cb` sets a flag;
+poll it for a bounded 8 s; then read the clock. The log now prints `source=ntp|rtc, waited N ms`, so the
+next failure is visible instead of disguised.
+
+## 83. Never free a synchronisation object a live task can still signal (RESOLVED)
+
+A bounded `xSemaphoreTake` returning on timeout deleted the semaphore while the producer task was still
+running; its `xSemaphoreGive` would have hit a freed handle - assert or silent corruption mid-refresh.
+A timeout is not proof the producer has stopped.
+
+**Rule:** a bounded wait must be paired with an abandonment flag the producer checks before publishing, and
+the object is leaked (the device deep-sleeps at the end of the cycle, which wipes SRAM) rather than freed.
+The flag closes the window; it does not make the code thread-safe - say so rather than implying otherwise.
+
+## 84. A watchdog without a reset-reason guard turns one hang into a flat battery (RESOLVED)
+
+The panel sweep is bounded by a 60 s task watchdog because the vendor driver busy-waits on BUSY. But a
+panicking watchdog reboots into the same boot path: sync, render, hang, panic - every ~65 s until the pack
+is empty. **Check `esp_reset_reason() == ESP_RST_TASK_WDT` at the top of `setup()` and sleep a slot instead
+of redrawing.** Also initialise the watchdog once per boot: a second `esp_task_wdt_init` returns
+`ESP_ERR_INVALID_STATE` and silently leaves the later sweep unguarded.
+
+## 85. A stuck input needs a maximum as well as a minimum (RESOLVED)
+
+Arming the factory reset at 10 s and committing on release fixed "wipes while held", but not the bag: a pad
+held for 30 s still armed, and lifting the bag released it - wiping NVS from an accident. The sampling loop
+also had no exit, so a stuck pad held the CPU awake until the battery died.
+
+**Bound both ends.** Armed at `CC_HOLD_RESET_MS` (10 s), abandoned at `CC_HOLD_RESET_MAX_MS` (15 s); past
+the maximum the gesture ends as `None` and the wipe can never commit. The caller must also treat
+`decided`-with-no-gesture as "stop sampling".
+
+## 86. If a tolerance changes WHEN a wake is served, it changes WHAT the policy must evaluate (RESOLVED)
+
+Treating a wake within 120 s of a slot as that slot stopped the double refresh - and immediately made a
+17:58:30 wake skip the 18:00 rules, so `weather=today` stayed on the panel until morning even though the
+next wake was 06:00. **The effective slot time has to be passed to the policy**, not just to the sleep
+arithmetic: `cc_servesNextSlot()` returns the slot, and content/weather decisions run at
+`slot.hour`/`slot.minute` while the clock still reads 17:58.

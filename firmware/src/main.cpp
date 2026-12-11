@@ -95,6 +95,9 @@ static const int kMinSleepSec = 60;
 // How long the render may wait for the sync task before painting what it has. A full refresh is
 // ~25 s including the panel sweep; the TLS fetches with retries are the slow part.
 static const int CC_SYNC_TIMEOUT_MS = 90000;
+// How long to wait for SNTP before falling back to the RTC. 8 s covers the first UDP round trip plus
+// one retry on a slow link; the whole refresh is ~25 s, so this is affordable every wake.
+static const uint32_t CC_NTP_WAIT_MS = 8000;
 // Watchdog on the panel sweep. The vendor driver's EPD_UPDATE() busy-waits on the BUSY pin with
 // no timeout of its own; a line that never releases would hold the device awake indefinitely.
 // A watchdog reset is the only bound available without patching the library - it reboots rather
@@ -178,22 +181,27 @@ static HoldGesture sampleWakeGesture() {
         const uint32_t now = millis();
         const HoldGesture g = cc_holdSessionFeed(&s, cc_anyButtonDown(), now - prev);
         prev = now;
-        if (g != HoldGesture::None)
+        // `decided` with no gesture means the pad is stuck (abandoned at CC_HOLD_RESET_MAX_MS):
+        // return so setup() can carry on and sleep, instead of holding the CPU awake.
+        if (g != HoldGesture::None || s.st.decided)
             return g;
         delay(CC_HOLD_SAMPLE_MS);
     }
 }
 
-// Did a short-hold gesture ask to see the OTHER content? RTC memory, so the choice survives
-// deep sleep; the next SCHEDULED wake clears it (see setup()).
-RTC_DATA_ATTR static uint8_t g_contentInvert = 0;
-RTC_DATA_ATTR static uint8_t g_contentInvertValid = 0;
+// The short-hold override lives for ONE refresh only: it is set where the gesture is classified and
+// read by syncTask in the same boot. It is deliberately NOT in RTC memory - a value that outlives the
+// refresh it was meant for is how "every second first hold does nothing" happened (LESSONS §77).
 
 // Safety net: consecutive button-wake cycles observed, kept in RTC memory so it
 // survives deep sleep. If a button line misbehaves (floats, or is stuck low) the
 // device would otherwise wake -> sync -> wake forever; after kExt1StreakLimit
 // such cycles we stop arming ext1 for one cycle and fall back to timer-only.
 RTC_DATA_ATTR static uint32_t g_ext1Streak = 0;
+// Epoch of the previous button wake, so a streak only counts within CC_EXT1_STREAK_WINDOW_SEC.
+// Five taps across an afternoon are a user, not a storm; without this they cost the owner their
+// buttons for the next sleep interval (which can be 12 hours).
+RTC_DATA_ATTR static uint32_t g_lastButtonWakeEpoch = 0;
 
 
 // --- Sync-task state, shared between the sync task and setup() -------------
@@ -203,6 +211,9 @@ static WeatherData g_weather = {};
 static const char* g_offlineReason = nullptr; // non-null when the NETWORK was unreachable
 static const char* g_partialReason = nullptr; // non-null when a single API failed while online
 static SemaphoreHandle_t g_syncDone = nullptr;
+// Set by setup() when it stops waiting: the sync task then drops its results instead of racing the
+// render. Not a memory barrier - it closes the window, it does not make the code thread-safe.
+static volatile bool g_syncAbandoned = false;
 static ContentMode g_mode = ContentMode::Verse;
 static bool g_tomorrow = false;
 static bool g_haveTime = false;
@@ -390,10 +401,14 @@ static void syncTask(void* /*arg*/) {
 
         // Bounded NTP wait: the content mode + weather window depend on it.
         struct tm tmv{};
-        if (getLocalTime(&tmv, 6000)) {
+        // configTzTime() only STARTS SNTP. getLocalTime() returns immediately once the RTC holds a
+        // plausible year, so waiting on it proves nothing - it returned in 0 ms on every boot of the
+        // 2026-12-11 log while the source was the RTC. Wait on the CALLBACK instead, bounded.
+        const uint32_t ntpStart = millis();
+        while (!g_ntpSyncedThisBoot && (millis() - ntpStart) < CC_NTP_WAIT_MS)
+            delay(50);
+        if (getLocalTime(&tmv, 0)) {
             g_haveTime = true;
-            // Distinguish "the clock is plausible" from "NTP answered this boot": content policy
-            // may run on the RTC, but the diagnosis must not claim a sync that did not happen.
             if (!g_ntpSyncedThisBoot)
                 Serial.println("sync: WARN clock came from the RTC, not from NTP this boot");
             // Formatted through the SHARED helper: the render harness is given the same
@@ -403,8 +418,9 @@ static void syncTask(void* /*arg*/) {
             // The local date as ISO, used only to decide whether a fetched word is TODAY's
             // edition (the source stamps each page with its own edition date).
             snprintf(g_isoDate, sizeof(g_isoDate), "%04d-%02d-%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
-            Serial.printf("sync: time OK %s %02d:%02d:%02d (source=%s)\n", g_date, tmv.tm_hour, tmv.tm_min,
-                          tmv.tm_sec, g_ntpSyncedThisBoot ? "ntp" : "rtc");
+            Serial.printf("sync: time OK %s %02d:%02d:%02d (source=%s, waited %lu ms)\n", g_date,
+                          tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
+                          g_ntpSyncedThisBoot ? "ntp" : "rtc", (unsigned long)(millis() - ntpStart));
         } else {
             // Without wall time the clock sits at 1970 — BEFORE the notBefore of every
             // certificate in any chain — so every TLS handshake below fails
@@ -419,18 +435,33 @@ static void syncTask(void* /*arg*/) {
         // (contentMode 1 = verse only, 2 = word only); see cc_resolveContentMode.
         // Without a clock the time-based rule cannot run, so it falls back to the
         // verse rather than showing the wrong half of the day's content.
-        g_mode = cc_resolveContentMode(g_cfg.contentMode, g_haveTime, g_haveTime ? tmv.tm_hour * 60 + tmv.tm_min : 0);
+        // A wake inside the slot tolerance SERVES that slot, so policy must run on the slot's clock:
+        // a 17:58:30 wake serves 18:00 and must flip to the word and tomorrow's forecast, otherwise
+        // "today's" weather stays on the panel all night (Gemini review, SHOULD 5).
+        int policyHour = tmv.tm_hour;
+        int policyMinutes = tmv.tm_hour * 60 + tmv.tm_min;
+        WakeSlot served{};
+        if (g_haveTime && cc_servesNextSlot(tmv, CC_WAKE_SLOT_TOLERANCE_SEC, &served)) {
+            policyHour = served.hour;
+            policyMinutes = served.hour * 60 + served.minute;
+            Serial.printf("sync: wake serves the %02d:%02d slot (clock reads %02d:%02d)\n", served.hour,
+                          served.minute, tmv.tm_hour, tmv.tm_min);
+        }
+        g_mode = cc_resolveContentMode(g_cfg.contentMode, g_haveTime, policyMinutes);
         // A short-hold gesture inverts that decision for this refresh, so the user can see
         // the other content without changing any setting.
         if (g_invertThisWake)
             g_mode = cc_invertContentMode(g_mode);
-        g_tomorrow = g_haveTime ? cc_useTomorrowForecast(tmv.tm_hour) : false;
+        g_tomorrow = g_haveTime ? cc_useTomorrowForecast(policyHour) : false;
         Serial.printf("sync: mode=%s weather=%s\n", g_mode == ContentMode::Word ? "word" : "verse",
                       g_tomorrow ? "tomorrow" : "today");
 
         if (g_mode == ContentMode::Word) {
             static WordData wd;
             Serial.println("sync: fetching word of the day...");
+            if (g_syncAbandoned) {
+                vTaskDelete(nullptr); // nobody will read this any more
+            }
             if (cc_fetchWord(&wd) && wd.definition) {
                 g_word = wd;
                 // Is this edition acceptable? The source stamps each page with its edition date
@@ -438,7 +469,9 @@ static void syncTask(void* /*arg*/) {
                 // yesterday's. Time-based mode rejects that (the reader already saw it); a
                 // pinned or gesture-inverted word mode accepts the latest (the user asked for a
                 // word). Claude review 1.2 / 2.5; policy is pure and tested in content_policy.
-                const bool overrideActive = (g_cfg.contentMode == 1 || g_cfg.contentMode == 2) || g_invertThisWake;
+                // Only a pinned WORD mode or a gesture inversion widens the edition window; a pinned
+                // VERSE mode says nothing about words (Gemini review, SHOULD 6).
+                const bool overrideActive = (g_cfg.contentMode == 2) || g_invertThisWake;
                 g_wordStaleEdition = !cc_acceptWordEdition(overrideActive, wd.editionDate, g_isoDate);
                 Serial.printf("sync: word OK (%s) edition=%s local=%s\n", wd.word ? wd.word : "?",
                               wd.editionDate ? wd.editionDate : "?", g_isoDate[0] ? g_isoDate : "?");
@@ -464,6 +497,9 @@ static void syncTask(void* /*arg*/) {
         }
 
         Serial.println("sync: fetching weather...");
+        if (g_syncAbandoned) {
+            vTaskDelete(nullptr);
+        }
         if (!cc_fetchWeather(&g_weather, g_tomorrow)) {
             // Mark the reading invalid so nothing draws a fabricated temperature. The
             // struct is zero-initialised, so temp would read 0.0 — a confident and
@@ -865,8 +901,16 @@ static void armSleepAndSleep(esp_sleep_wakeup_cause_t wakeCause) {
     // The decision is PURE and unit-tested (sched/wake_guard.h). The old code logged the
     // suppression, cleared the counter, and then re-read the cleared counter in the arming
     // guard - so the pads were armed anyway and the guard never suppressed anything.
-    const WakeArmDecision arm =
-        cc_wakeArmDecision(g_ext1Streak, wakeCause == ESP_SLEEP_WAKEUP_EXT1);
+    const time_t nowEpoch = time(nullptr);
+    uint32_t sincePrev = UINT32_MAX;
+    if (nowEpoch > 1600000000) { // a real clock, not the 1970 default
+        if (g_lastButtonWakeEpoch)
+            sincePrev = (uint32_t)(nowEpoch - (time_t)g_lastButtonWakeEpoch);
+        if (wakeCause == ESP_SLEEP_WAKEUP_EXT1)
+            g_lastButtonWakeEpoch = (uint32_t)nowEpoch;
+    }
+    const WakeArmDecision arm = cc_wakeArmDecision(g_ext1Streak, wakeCause == ESP_SLEEP_WAKEUP_EXT1,
+                                                   sincePrev);
     g_ext1Streak = arm.nextStreak;
     if (arm.suppressed)
         Serial.printf("button wake suppressed for one cycle (%lu consecutive button wakes) - timer only\n",
@@ -917,22 +961,36 @@ static void armSleepAndSleep(esp_sleep_wakeup_cause_t wakeCause) {
 // stays unbounded and says so in the log rather than pretending.
 static void panelUpdateBounded() {
 #ifdef CHROMAWOTD_DEEP_SLEEP
-    bool wdtArmed = false;
-    if (esp_task_wdt_init(CC_PANEL_WDT_SEC, true) == ESP_OK && esp_task_wdt_add(NULL) == ESP_OK)
-        wdtArmed = true;
-    else
-        Serial.println("panel: WARN watchdog unavailable - the sweep is unbounded this boot");
-    epaper.update();
-    if (wdtArmed) {
-        esp_task_wdt_delete(NULL);
-        // Leave the watchdog initialised but unsubscribed; the next arm re-adds this task.
+    // Initialise ONCE per boot: a second esp_task_wdt_init() returns ESP_ERR_INVALID_STATE and would
+    // leave the later sweep unguarded while printing a misleading warning.
+    static bool wdtInited = false;
+    if (!wdtInited) {
+        wdtInited = (esp_task_wdt_init(CC_PANEL_WDT_SEC, true) == ESP_OK);
+        if (!wdtInited)
+            Serial.println("panel: WARN watchdog unavailable - the sweep is unbounded this boot");
     }
+    const bool wdtArmed = wdtInited && (esp_task_wdt_add(NULL) == ESP_OK);
+    if (wdtInited && !wdtArmed)
+        Serial.println("panel: WARN watchdog already subscribed - sweep unbounded this call");
+    epaper.update();
+    if (wdtArmed)
+        esp_task_wdt_delete(NULL);
 #else
     epaper.update();
 #endif
 }
 
 void setup() {
+    // A panel that latched BUSY trips the watchdog 60 s in. Without this check the reboot runs the
+    // whole cycle again, hangs again, and panics every ~65 s until the pack is flat: a watchdog that
+    // turns one hang into a flat battery is worse than the hang. Sleep one slot and try later.
+    const esp_reset_reason_t resetReason = esp_reset_reason();
+    if (resetReason == ESP_RST_TASK_WDT) {
+        Serial.println("boot: WARN task watchdog reset - a panel sweep hung; sleeping without redrawing");
+        armSleepAndSleep(ESP_SLEEP_WAKEUP_UNDEFINED);
+        return;
+    }
+
 #ifdef CHROMAWOTD_GESTURE_PROBE
     runGestureProbe(); // never returns; measures the pad-observation window at a wake
 #endif
@@ -981,13 +1039,9 @@ void setup() {
     // A SCHEDULED wake always returns to time-based content, so a toggle can never leave the
     // device stuck showing the wrong half of the day.
 #ifdef CHROMAWOTD_BUTTON_WAKE
-    // The override belongs to ONE refresh. Consume whatever the previous wake left behind, then
-    // apply this wake's gesture, so a tap can never inherit an earlier hold. The old code cleared
-    // only `Valid` on a timer wake and left the flag at 1, so the next short hold computed
-    // 1 ? 0 : 1 = 0 and did nothing (Claude review 1.3).
-    bool invertThisWake = (wakeCause != ESP_SLEEP_WAKEUP_TIMER) && g_contentInvertValid && g_contentInvert;
-    g_contentInvert = 0;
-    g_contentInvertValid = 0;
+    // The override belongs to ONE refresh and is derived from THIS wake's gesture, so a tap can
+    // never inherit an earlier hold and nothing has to be cleared afterwards.
+    bool invertThisWake = false;
 
     if (gesture == HoldGesture::Reset) {
         Serial.println("gesture: long hold -> wiping stored configuration");
@@ -1057,12 +1111,16 @@ void setup() {
     // BOUNDED wait. An unbounded take meant a hung TLS read or a sync task that never
     // signalled left the device awake until the pack was flat. On timeout we render whatever
     // exists (usually nothing, so the explicit "unavailable" screen) and sleep.
+    //
+    // The semaphore is NOT deleted here. `syncTask` still owns a handle to it and would signal a
+    // freed object - a FreeRTOS assert or silent corruption mid-refresh. The device deep-sleeps at
+    // the end of every cycle and SRAM is wiped, so one leaked handle costs nothing.
     if (xSemaphoreTake(g_syncDone, pdMS_TO_TICKS(CC_SYNC_TIMEOUT_MS)) != pdTRUE) {
         Serial.printf("sync: WARN no result after %d ms - rendering without content\n", CC_SYNC_TIMEOUT_MS);
+        g_syncAbandoned = true; // the task must not publish into structures we are about to draw
         if (!g_offlineReason)
             g_offlineReason = "sync timeout";
     }
-    vSemaphoreDelete(g_syncDone);
 
     // --- Assemble the view --------------------------------------------------
     // No content means an explicit "unavailable" screen, never invented text. The old

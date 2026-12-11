@@ -291,13 +291,17 @@ TEST(ContentPolicy, ForcedOrInvertedWordModeAcceptsTheLatestEdition) {
     EXPECT_TRUE(cc_acceptWordEdition(true, "2026-12-10", "2026-12-11"));
 }
 
-TEST(ContentPolicy, UnknownEditionIsOnlyAcceptableWithAnOverride) {
+TEST(ContentPolicy, AnUnknownEditionIsNeverShownAsTodaysWord) {
+    // Changed 2026-12-11 (Gemini review): an override used to accept a null edition, which meant a
+    // broken parser or a cached page could be presented as today's word indefinitely. An unknown
+    // edition is not evidence - the safe answer is the verse.
     EXPECT_FALSE(cc_acceptWordEdition(false, nullptr, "2026-12-11"));
-    EXPECT_TRUE(cc_acceptWordEdition(true, nullptr, "2026-12-11"));
+    EXPECT_FALSE(cc_acceptWordEdition(true, nullptr, "2026-12-11"));
+    EXPECT_FALSE(cc_acceptWordEdition(true, "not-a-date", "2026-12-11"));
 }
 
 TEST(WakeGuard, BelowTheLimitArmsAndCounts) {
-    const WakeArmDecision d = cc_wakeArmDecision(0, true);
+    const WakeArmDecision d = cc_wakeArmDecision(0, true, 5);
     EXPECT_FALSE(d.suppressed);
     EXPECT_TRUE(d.armButtons);
     EXPECT_EQ(d.nextStreak, 1u);
@@ -306,15 +310,102 @@ TEST(WakeGuard, BelowTheLimitArmsAndCounts) {
 TEST(WakeGuard, TheLimitSuppressesOneCycleAndClears) {
     // The bug this locks: the old code logged "suppressed", set the streak to 0, and then
     // armed the pads anyway because the arming guard re-read the cleared counter.
-    const WakeArmDecision d = cc_wakeArmDecision(CC_EXT1_STREAK_LIMIT - 1, true);
+    const WakeArmDecision d = cc_wakeArmDecision(CC_EXT1_STREAK_LIMIT - 1, true, 5);
     EXPECT_TRUE(d.suppressed);
     EXPECT_FALSE(d.armButtons) << "a suppressed cycle must not arm ext1";
     EXPECT_EQ(d.nextStreak, 0u) << "cleared, so the next button wake is normal again";
 }
 
 TEST(WakeGuard, ATimerWakeResetsTheStreak) {
-    const WakeArmDecision d = cc_wakeArmDecision(3, false);
+    const WakeArmDecision d = cc_wakeArmDecision(3, false, 5);
     EXPECT_FALSE(d.suppressed);
     EXPECT_TRUE(d.armButtons);
     EXPECT_EQ(d.nextStreak, 0u);
+}
+
+// --------------------------------------------- Gemini review 2026-12-11, round 2 ------
+// Four BLOCKERs and three SHOULDs. Tests first, again: the stuck-hold bound, the edition window,
+// the express-slot helper and the streak window all fail to compile until the code catches up.
+
+TEST(WakeSchedule, ServingAnUpcomingSlotIsExplicit) {
+    // The caller must be able to ask "am I serving the next slot?" so policy can be evaluated at the
+    // SLOT time, not at the wake time (an 17:58:30 wake serves 18:00 and must use the evening rules).
+    WakeSlot out{};
+    EXPECT_TRUE(cc_servesNextSlot(at(5, 58, 30), CC_WAKE_SLOT_TOLERANCE_SEC, &out));
+    EXPECT_EQ(out.hour, 6);
+    EXPECT_EQ(out.minute, 0);
+
+    EXPECT_FALSE(cc_servesNextSlot(at(5, 57, 0), CC_WAKE_SLOT_TOLERANCE_SEC, &out)) << "180 s early";
+    EXPECT_FALSE(cc_servesNextSlot(at(9, 0, 0), CC_WAKE_SLOT_TOLERANCE_SEC, &out));
+
+    EXPECT_TRUE(cc_servesNextSlot(at(17, 58, 30), CC_WAKE_SLOT_TOLERANCE_SEC, &out));
+    EXPECT_EQ(out.hour, 18) << "the evening slot drives the tomorrow-forecast flip";
+}
+
+TEST(WakeSchedule, ToleranceBoundaryIsInclusive) {
+    WakeSlot out{};
+    EXPECT_TRUE(cc_servesNextSlot(at(5, 58, 0), 120, &out)) << "exactly 120 s early is inside";
+    EXPECT_FALSE(cc_servesNextSlot(at(5, 57, 59), 120, &out)) << "121 s is outside";
+}
+
+TEST(WakeSchedule, ToleratedLastSlotRollsToTomorrowMorning) {
+    // 17:58:30 serves 18:00, so the next wake is tomorrow's 06:00.
+    EXPECT_EQ(cc_secondsUntilNextWakeTolerant(at(17, 58, 30), CC_WAKE_SLOT_TOLERANCE_SEC),
+              12 * 3600 + 1 * 60 + 30);
+}
+
+TEST(ContentPolicy, AnInvertedWordModeAcceptsYesterdayButNotAFortnightAgo) {
+    // The override exists so the user gets a word before the US publish instant (00:01 ET). One day
+    // back is that case; ten days back is a broken parser or a cached page, and must not be shown as
+    // today's word under today's date.
+    EXPECT_TRUE(cc_acceptWordEdition(true, "2026-12-10", "2026-12-11"));
+    EXPECT_FALSE(cc_acceptWordEdition(true, "2026-12-01", "2026-12-11"));
+    EXPECT_FALSE(cc_acceptWordEdition(true, nullptr, "2026-12-11"));
+}
+
+TEST(ContentPolicy, UnknownLocalDateAcceptsNothing) {
+    EXPECT_FALSE(cc_acceptWordEdition(false, "2026-12-11", ""));
+    EXPECT_FALSE(cc_acceptWordEdition(false, "2026-12-11", nullptr));
+    EXPECT_FALSE(cc_acceptWordEdition(true, "2026-12-11", ""));
+}
+
+TEST(WakeGuard, AStreakOutsideTheWindowIsNotAStorm) {
+    // Five taps spread over an afternoon are not a stuck button. The streak only counts wakes inside
+    // CC_EXT1_STREAK_WINDOW_SEC of the previous button wake.
+    const WakeArmDecision d = cc_wakeArmDecision(4, true, CC_EXT1_STREAK_WINDOW_SEC + 60);
+    EXPECT_FALSE(d.suppressed);
+    EXPECT_TRUE(d.armButtons);
+    EXPECT_EQ(d.nextStreak, 1u) << "the streak restarts after a quiet gap";
+
+    const WakeArmDecision busy = cc_wakeArmDecision(4, true, 5);
+    EXPECT_TRUE(busy.suppressed) << "five wakes 5 s apart are a storm";
+}
+
+TEST(WakeGuard, AnOverLimitStreakStillSuppresses) {
+    // A corrupt or stale counter must not wrap into "below the limit".
+    const WakeArmDecision d = cc_wakeArmDecision(9, true, 1);
+    EXPECT_TRUE(d.suppressed);
+    EXPECT_FALSE(d.armButtons);
+    EXPECT_EQ(d.nextStreak, 0u);
+}
+
+TEST(HoldSession, AStuckPadAbandonsTheGestureInsteadOfHoldingTheCPU) {
+    // The bag scenario: the pad never releases. The session must terminate so setup() can sleep, and
+    // the later release must NOT commit a wipe.
+    HoldSession s;
+    cc_holdSessionBegin(&s);
+    HoldGesture got = HoldGesture::None;
+    for (int i = 0; i < 600 && got == HoldGesture::None; i++)
+        got = cc_holdSessionFeed(&s, true, CC_HOLD_SAMPLE_MS);
+    EXPECT_EQ(got, HoldGesture::None) << "600 samples = 30 s held: nothing fired";
+    EXPECT_EQ(cc_holdSessionFeed(&s, false, CC_HOLD_SAMPLE_MS), HoldGesture::None)
+        << "a release after the window must not wipe the configuration";
+}
+
+TEST(HoldGesture, ResetOnlyCommitsInsideTheReleaseWindow) {
+    HoldState st;
+    cc_holdBegin(&st);
+    feed(st, true, 10);                       // ShortHold at 0.5 s
+    feed(st, true, 190);                      // 10 s: armed
+    EXPECT_EQ(feed(st, false, 1), HoldGesture::Reset) << "released at ~10 s: commits";
 }

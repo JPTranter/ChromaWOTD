@@ -32,8 +32,12 @@ enum class HoldGesture { None, Tap, ShortHold, Reset };
 // Held this long -> a deliberate hold. 500 ms is ~4x the measured tap release (106-121 ms),
 // so a slower-than-average tap still reads as a tap.
 static constexpr uint32_t CC_HOLD_SHORT_MS = 500;
-// Held this long -> factory reset (PROJECT_PLAN's 10 s; long enough never to fire on bounce).
+// Held this long -> factory reset is ARMED; the release inside the window commits it.
 static constexpr uint32_t CC_HOLD_RESET_MS = 10000;
+// Held longer than this -> the gesture is ABANDONED: the pad is stuck (device face-down, bag, shorted
+// switch). Continuing to sample would keep the CPU awake until the battery died, and committing the
+// wipe when the object is finally lifted would erase the configuration from an accident.
+static constexpr uint32_t CC_HOLD_RESET_MAX_MS = 15000;
 // Sampling cadence.
 static constexpr uint32_t CC_HOLD_SAMPLE_MS = 50;
 
@@ -42,6 +46,7 @@ struct HoldState {
     bool decided;     // the gesture is over; stop feeding
     bool firedShort;  // ShortHold already reported, so a later release is not a Tap
     bool armedReset;  // held past CC_HOLD_RESET_MS; the release commits the wipe
+    bool abandoned;   // held past CC_HOLD_RESET_MAX_MS: a stuck pad, never a reset
 };
 
 // Reset the tracker.
@@ -82,5 +87,6 @@ void cc_holdSessionBegin(HoldSession* s);
 //   * Tap      - reported on release before the hold threshold;
 //   * ShortHold- reported when the pad is RELEASED after the hold threshold (latched from the
 //                moment it was first seen, so a hold that keeps going can still report Reset);
-//   * Reset    - reported as soon as the reset threshold is crossed, while still held.
+//   * Reset    - armed at CC_HOLD_RESET_MS and reported ON RELEASE, and only if the release happens
+//                before CC_HOLD_RESET_MAX_MS. Past that the gesture is abandoned (None).
 HoldGesture cc_holdSessionFeed(HoldSession* s, bool pressed, uint32_t dtMs);

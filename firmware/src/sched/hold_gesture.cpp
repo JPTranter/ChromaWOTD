@@ -8,6 +8,7 @@ void cc_holdBegin(HoldState* st) {
     st->decided = false;
     st->firedShort = false;
     st->armedReset = false;
+    st->abandoned = false;
 }
 
 HoldGesture cc_holdFeed(HoldState* st, bool pressed, uint32_t dtMs) {
@@ -19,14 +20,23 @@ HoldGesture cc_holdFeed(HoldState* st, bool pressed, uint32_t dtMs) {
 
     if (!pressed) {
         st->decided = true;
-        // A hold that reached the Reset threshold commits the wipe HERE, on release.
-        if (st->armedReset)
+        // A hold that reached the Reset threshold commits the wipe HERE, on release - but only if
+        // the release came inside the window; an abandoned (stuck) gesture never wipes.
+        if (st->armedReset && !st->abandoned)
             return HoldGesture::Reset;
         // Otherwise it is a Tap only if the hold never reached the ShortHold threshold;
         // after a reported ShortHold the release simply ends the gesture.
         if (st->firedShort || st->lowMs >= CC_HOLD_SHORT_MS)
             return HoldGesture::None;
         return HoldGesture::Tap;
+    }
+
+    if (st->lowMs >= CC_HOLD_RESET_MAX_MS) {
+        // Stuck pad: end the gesture so the caller can sleep, and refuse the wipe for good.
+        st->decided = true;
+        st->armedReset = false;
+        st->abandoned = true;
+        return HoldGesture::None;
     }
 
     if (st->lowMs >= CC_HOLD_RESET_MS) {
@@ -64,7 +74,8 @@ HoldGesture cc_holdSessionFeed(HoldSession* s, bool pressed, uint32_t dtMs) {
     if (g != HoldGesture::None)
         return g; // Tap or Reset: final
     if (s->st.decided)
-        return s->havePending ? s->pending : HoldGesture::None; // the release finalises it
+        return s->st.abandoned ? HoldGesture::None
+                               : (s->havePending ? s->pending : HoldGesture::None);
     return HoldGesture::None;
 }
 

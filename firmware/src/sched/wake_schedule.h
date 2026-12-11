@@ -32,3 +32,9 @@ static constexpr int CC_WAKE_SLOT_TOLERANCE_SEC = 120;
 
 // cc_secondsUntilNextWake, but a `now` within `toleranceSec` before a slot counts as that slot.
 int cc_secondsUntilNextWakeTolerant(const struct tm& now, int toleranceSec);
+
+// Is this wake serving an upcoming slot? If so `out` receives that slot, and the CALLER must evaluate
+// content policy at the SLOT time, not at the wake time: a 17:58:30 wake serves 18:00, so the evening
+// rules (word of the day, tomorrow's forecast) apply even though the clock still reads 17:58.
+// Missing this was a real defect - the panel kept "today's" weather all night.
+bool cc_servesNextSlot(const struct tm& now, int toleranceSec, WakeSlot* out);

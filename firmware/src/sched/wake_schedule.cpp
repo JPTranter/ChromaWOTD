@@ -39,3 +39,21 @@ int cc_secondsUntilNextWakeTolerant(const struct tm& now, int toleranceSec) {
     const int firstSec = kCcWakeSlots[0].hour * 3600 + kCcWakeSlots[0].minute * 60;
     return (24 * 3600 - nowSec) + firstSec;
 }
+
+bool cc_servesNextSlot(const struct tm& now, int toleranceSec, WakeSlot* out) {
+    const int nowSec = now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec;
+    if (toleranceSec < 0)
+        toleranceSec = 0;
+    for (int i = 0; i < kCcWakeSlotCount; i++) {
+        const int slotSec = kCcWakeSlots[i].hour * 3600 + kCcWakeSlots[i].minute * 60;
+        const int delta = slotSec - nowSec;
+        if (delta > 0 && delta <= toleranceSec) {
+            if (out)
+                *out = kCcWakeSlots[i];
+            return true;
+        }
+        if (delta > toleranceSec)
+            break; // slots are ascending: nothing later can be within tolerance either
+    }
+    return false;
+}
